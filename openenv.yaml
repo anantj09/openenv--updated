@@ -1,0 +1,196 @@
+---
+# OpenEnv Specification — Split-Brain Collapse Environment
+# Validate with: openenv validate
+
+name: split-brain-env
+version: "1.0.0"
+description: >
+  Three-datacenter split-brain network partition crisis environment.
+  A multi-agent AI team acting as orchestrator, netops, and dba must
+  collaboratively diagnose and resolve network partitions, replication
+  storms, cascading deadlocks, and regional wipeouts across DC1, DC2,
+  and DC3 before the cluster enters an unrecoverable split-brain state.
+
+author: "Team SoonValley"
+license: "MIT"
+
+tags:
+  - openenv
+  - infrastructure
+  - devops
+  - sre
+  - distributed-systems
+  - split-brain
+  - multi-agent
+  - network-partition
+  - real-world
+
+# ── Observation Space ────────────────────────────────────────────────────────
+observation_space:
+  type: object
+  description: "Full three-datacenter state snapshot delivered to the agent each step"
+  properties:
+    global_health:
+      type: number
+      minimum: 0.0
+      maximum: 1.0
+      description: "Continuous cluster stability metric across all three DCs"
+    current_actor:
+      type: string
+      enum: [orchestrator, netops, dba]
+      description: "Which sub-agent is active this step"
+    dc1_dc2_connected:
+      type: boolean
+      description: "Whether DC1 and DC2 network link is restored"
+    dc2_dc3_connected:
+      type: boolean
+      description: "Whether DC2 and DC3 network link is restored"
+    network_status:
+      type: string
+      enum: [partitioned, degraded, healthy]
+    replication_lag_ms:
+      type: number
+      description: "Database replication lag in milliseconds"
+    primary_db:
+      type: string
+      description: "Which DC currently holds the authoritative primary DB"
+    datacenters:
+      type: array
+      description: "List of 3 DatacenterStatus objects (dc1, dc2, dc3)"
+      items:
+        type: object
+        properties:
+          dc_id:       { type: string }
+          status:      { type: string, enum: [healthy, degraded, isolated, offline] }
+          node_count:  { type: integer }
+          load_pct:    { type: number }
+    recent_alerts:
+      type: array
+      items: { type: string }
+      description: "System log messages and critical alerts"
+
+# ── Action Space ─────────────────────────────────────────────────────────────
+action_space:
+  type: object
+  description: "A single command issued by the active sub-agent"
+  properties:
+    action_type:
+      type: string
+      enum:
+        - run_diagnostic
+        - update_route
+        - verify_routing
+        - throttle_bandwidth
+        - restore_replica
+        - promote_primary
+        - force_sync
+        - resolve_deadlock
+        - failover_region
+        - delegate
+        - noop
+      description: "The repair command to execute"
+    target_id:
+      type: string
+      description: "Target resource ID (e.g. dc2_router--dc3_router, replica_dc2)"
+    target_agent:
+      type: string
+      enum: [netops, dba]
+      description: "Sub-agent to delegate to (only for delegate action)"
+    instruction_payload:
+      type: object
+      description: "Nested action passed to the delegated sub-agent"
+
+# ── Tasks ─────────────────────────────────────────────────────────────────────
+tasks:
+  - id: partition_basic
+    description: >
+      THE PARTITION: A single network link between DC1 and DC2 has failed,
+      causing a split-brain warning. The agent must diagnose and restore the
+      link before replication lag becomes critical.
+    difficulty: basic
+    difficulty_score: 1
+    max_steps: 15
+    win_condition: "restore DC1–DC2 connectivity and verify routing"
+    expected_score: 1.0
+
+  - id: replication_storm
+    description: >
+      REPLICATION STORM: A thundering-herd replication burst has saturated
+      all inter-DC links. The agent must throttle bandwidth, restore replicas
+      in the correct order, and force a sync before lag exceeds the SLA.
+    difficulty: storm
+    difficulty_score: 2
+    max_steps: 25
+    win_condition: "throttle links, restore all replicas, force_sync"
+    expected_score: 1.0
+
+  - id: split_brain
+    description: >
+      THE SPLIT-BRAIN: Both DC1–DC2 and DC2–DC3 links are down simultaneously.
+      Two competing primaries have diverged. The agent must isolate one primary,
+      elect a canonical winner, and reconcile divergent write logs before data
+      loss becomes permanent.
+    difficulty: split
+    difficulty_score: 3
+    max_steps: 35
+    win_condition: "restore both links, promote single primary, reconcile replicas"
+    expected_score: 1.0
+
+  - id: cascading_deadlock
+    description: >
+      CASCADING DEADLOCK: A distributed transaction deadlock has propagated
+      across DC1 and DC2, freezing all write paths. Netops must re-route
+      traffic while DBA resolves the deadlock cycle. Incorrect ordering
+      (resolving before re-routing) re-triggers the deadlock.
+    difficulty: deadlock
+    difficulty_score: 4
+    max_steps: 35
+    win_condition: "update_route, verify_routing, resolve_deadlock, force_sync"
+    expected_score: 1.0
+
+  - id: regional_wipeout
+    description: >
+      REGIONAL WIPEOUT: DC3 has gone completely offline due to a catastrophic
+      hardware failure. DC1 and DC2 are in split-brain with diverged primaries.
+      The agent must execute a full regional failover: re-route all traffic,
+      promote a new primary, restore all replicas, and bring DC3 back online
+      — all within the step budget.
+    difficulty: wipeout
+    difficulty_score: 5
+    max_steps: 50
+    win_condition: "failover_region, promote_primary, restore all replicas, verify_routing"
+    expected_score: 1.0
+
+# ── Reward Design ─────────────────────────────────────────────────────────────
+reward_design:
+  type: shaped
+  description: >
+    Continuous shaped rewards provide signal across the full multi-agent trajectory.
+    Each correct delegation and sub-agent action yields partial credit (+0.1 to +0.5).
+    Incorrect ordering (e.g., promoting primary before routing is stable) yields
+    penalties (-0.1 to -0.3). Repeated run_diagnostic calls trigger diminishing
+    returns to prevent diagnostic loops. Episode terminates on task completion
+    (global_health >= 1.0) or max_steps timeout.
+
+# ── Baseline ─────────────────────────────────────────────────────────────────
+baseline:
+  model: "deepseek-ai/DeepSeek-R1-Distill-Llama-70B"
+  script: "inference.py"
+  scores:
+    partition_basic:   1.0
+    replication_storm: 1.0
+    split_brain:       1.0
+    cascading_deadlock: 1.0
+    regional_wipeout:  1.0
+
+# ── Deployment ────────────────────────────────────────────────────────────────
+deployment:
+  platform: huggingface_spaces
+  space_id: "soonvalley04/openenv-split-brain-collapse"
+  sdk: docker
+  port: 7860
+  health_endpoint: "/health"
+  api_endpoints:
+    reset: "POST /reset"
+    step:  "POST /step"
+    state: "GET /state"
